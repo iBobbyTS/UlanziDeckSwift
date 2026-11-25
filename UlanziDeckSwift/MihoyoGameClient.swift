@@ -30,17 +30,6 @@ nonisolated enum MihoyoGame: String, Codable, Equatable, CaseIterable, Sendable 
         }
     }
 
-    var roleGameBiz: String {
-        switch self {
-        case .genshin:
-            return "hk4e_cn"
-        case .starRail:
-            return "hkrpg_cn"
-        case .zenlessZoneZero:
-            return "nap_cn"
-        }
-    }
-
     var staminaShortName: String {
         switch self {
         case .genshin:
@@ -108,7 +97,7 @@ nonisolated enum MihoyoGameStatusSource: String, Equatable, Sendable {
 
 nonisolated struct MihoyoDailyStatus: Equatable, Sendable {
     let game: MihoyoGame
-    let role: MihoyoBoundRole
+    let role: MihoyoBoundRole?
     let staminaName: String
     let currentStamina: Int?
     let maxStamina: Int?
@@ -293,14 +282,11 @@ nonisolated protocol MihoyoGameServicing: Sendable {
 // MARK: - 网络实现
 
 nonisolated struct MihoyoGameClient: MihoyoGameServicing {
-    private static let mysVersion = "2.102.1"
     private static let hypVersion = "1.3.3.182"
     private static let passportAppID = "ddxf5dufpuyo"
 
     private static let passportBaseURL = URL(string: "https://passport-api.mihoyo.com")!
     private static let recordBaseURL = URL(string: "https://api-takumi-record.mihoyo.com")!
-    private static let oldTakumiBaseURL = URL(string: "https://api-takumi.mihoyo.com")!
-    private static let fpURL = URL(string: "https://public-data-api.mihoyo.com/device-fp/api/getFp")!
 
     private let urlSession: URLSession
     private let timeoutSeconds: TimeInterval
@@ -344,7 +330,7 @@ nonisolated struct MihoyoGameClient: MihoyoGameServicing {
         case "Scanned":
             return .scanned
         case "Confirmed":
-            return .confirmed(try await loginSession(fromConfirmedData: data))
+            return .confirmed(try loginSession(fromConfirmedData: data))
         case "Expired":
             return .expired("二维码已过期")
         case "Cancelled", "Canceled":
@@ -355,160 +341,63 @@ nonisolated struct MihoyoGameClient: MihoyoGameServicing {
     }
 
     func fetchDailyStatus(game: MihoyoGame, session: MihoyoLoginSession) async -> MihoyoGameStatusResult {
-        let role: MihoyoBoundRole
         do {
-            role = try await findRole(game: game, session: session)
-        } catch let error as MihoyoRoleLookupError {
-            return .noBoundRole(error.game)
+            let payload = try await widgetPayload(game: game, session: session)
+            let status = MihoyoGameStatusMapper.dailyStatus(for: game, data: try apiData(payload), source: .widget)
+            guard status.currentStamina != nil, let maxStamina = status.maxStamina, maxStamina > 0,
+                  status.dailyCurrent != nil, let dailyMax = status.dailyMax, dailyMax > 0 else {
+                return .networkError("米游社小组件未返回完整的体力和日常进度")
+            }
+            return .success(status)
         } catch let error as MihoyoAPIError {
-            if error.isAuthFailure {
-                return .loginExpired(error.userMessage)
-            }
-
-            return .networkError(error.userMessage)
-        } catch {
-            return .networkError(error.localizedDescription)
-        }
-
-        do {
-            let payload = try await notePayload(role: role, session: session)
-            let data = payload["data"] as? [String: Any] ?? [:]
-            return .success(MihoyoGameStatusMapper.dailyStatus(for: role, data: data, source: .record))
-        } catch let recordError as MihoyoAPIError {
-            do {
-                let payload = try await widgetPayload(role: role, session: session)
-                let data = payload["data"] as? [String: Any] ?? [:]
-                return .success(MihoyoGameStatusMapper.dailyStatus(for: role, data: data, source: .widget))
-            } catch let widgetError as MihoyoAPIError {
-                if recordError.isAuthFailure || widgetError.isAuthFailure {
-                    return .loginExpired(widgetError.userMessage)
-                }
-
-                return .networkError(widgetError.userMessage)
-            } catch {
-                return .networkError(error.localizedDescription)
-            }
+            return error.isAuthFailure ? .loginExpired(error.userMessage) : .networkError(error.userMessage)
         } catch {
             return .networkError(error.localizedDescription)
         }
     }
 
-    private func findRole(game: MihoyoGame, session: MihoyoLoginSession) async throws -> MihoyoBoundRole {
-        let roles = try await boundRoles(session: session)
-        guard let role = roles.first(where: { $0.game == game }) else {
-            throw MihoyoRoleLookupError(game: game)
-        }
-
-        return role
-    }
-
-    private func boundRoles(session: MihoyoLoginSession) async throws -> [MihoyoBoundRole] {
-        let queryItems = [URLQueryItem(name: "game_biz", value: "")]
-        let query = "game_biz="
-        let headers = commonHeaders(session: session, query: query)
-        let payload: [String: Any]
-
-        do {
-            payload = try await requestAPIPayload(
-                method: "GET",
-                url: Self.oldTakumiBaseURL.appending(path: "/binding/api/getUserGameRolesByCookie"),
-                queryItems: queryItems,
-                headers: headers
-            )
-        } catch {
-            payload = try await requestAPIPayload(
-                method: "GET",
-                url: Self.passportBaseURL.appending(path: "/binding/api/getUserGameRolesByCookieToken"),
-                queryItems: queryItems,
-                headers: headers
-            )
-        }
-
-        let data = payload["data"] as? [String: Any] ?? [:]
-        let items = data["list"] as? [[String: Any]] ?? []
-        return items.compactMap { item in
-            let gameBiz = MihoyoJSON.string(item["game_biz"])
-            guard let game = MihoyoGame.allCases.first(where: { $0.roleGameBiz == gameBiz }) else {
-                return nil
-            }
-
-            let gameUID = MihoyoJSON.firstString(item, keys: ["game_uid", "game_role_id"])
-            let region = MihoyoJSON.firstString(item, keys: ["region", "server", "region_name"])
-            guard !gameUID.isEmpty, !region.isEmpty else {
-                return nil
-            }
-
-            return MihoyoBoundRole(
-                game: game,
-                gameBiz: gameBiz,
-                gameUID: gameUID,
-                region: region,
-                nickname: MihoyoJSON.string(item["nickname"]),
-                level: MihoyoJSON.int(item["level"])
-            )
-        }
-    }
-
-    private func notePayload(role: MihoyoBoundRole, session: MihoyoLoginSession) async throws -> [String: Any] {
-        let url: URL
-        switch role.game {
-        case .genshin:
-            url = Self.recordBaseURL.appending(path: "/game_record/app/genshin/api/dailyNote")
-        case .starRail:
-            url = Self.recordBaseURL.appending(path: "/game_record/app/hkrpg/api/note")
-        case .zenlessZoneZero:
-            url = Self.recordBaseURL.appending(path: "/event/game_record_zzz/api/zzz/note")
-        }
-
-        let queryItems = [
-            URLQueryItem(name: "role_id", value: role.gameUID),
-            URLQueryItem(name: "server", value: role.region),
+    private func widgetPayload(game: MihoyoGame, session: MihoyoLoginSession) async throws -> [String: Any] {
+        var headers: [String: String] = [
+            "Cookie": session.widgetCookieHeader,
+            "Accept": "application/json, text/plain, */*",
+            "Origin": "https://webstatic.mihoyo.com",
+            "Referer": "https://webstatic.mihoyo.com/",
+            "x-rpc-client_type": "5",
+            "x-rpc-app_version": "2.99.1",
+            "x-rpc-device_id": session.deviceID,
+            "X-Requested-With": "com.mihoyo.hyperion",
+            "User-Agent": "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Mobile Safari/537.36 miHoYoBBS/2.99.1",
         ]
-        let query = "role_id=\(role.gameUID)&server=\(role.region)"
-        let headers = role.game == .zenlessZoneZero
-            ? zzzHeaders(session: session, query: query)
-            : commonHeaders(session: session, query: query)
-
-        return try await requestAPIPayload(method: "GET", url: url, queryItems: queryItems, headers: headers)
-    }
-
-    private func widgetPayload(role: MihoyoBoundRole, session: MihoyoLoginSession) async throws -> [String: Any] {
-        switch role.game {
+        let path: String
+        switch game {
         case .genshin:
-            var headers = commonHeaders(session: session)
-            headers["DS"] = MihoyoCrypto.dsToken()
-            headers["x-rpc-channel"] = "miyousheluodi"
-            return try await requestAPIPayload(
-                method: "GET",
-                url: Self.recordBaseURL.appending(path: "/game_record/genshin/aapi/widget/v2"),
-                queryItems: [URLQueryItem(name: "game_id", value: "2")],
-                headers: headers
-            )
-        case .starRail:
-            var headers = commonHeaders(session: session)
-            headers["DS"] = MihoyoCrypto.dsToken()
-            headers["x-rpc-channel"] = "beta"
+            path = "/game_record/genshin/aapi/widget/v2"
+            headers["DS"] = MihoyoCrypto.widgetDSToken(.ios)
             headers["Referer"] = "https://app.mihoyo.com"
-            headers["User-Agent"] = "okhttp/4.8.0"
-            return try await requestAPIPayload(
-                method: "GET",
-                url: Self.recordBaseURL.appending(path: "/game_record/app/hkrpg/aapi/widget"),
-                headers: headers
-            )
+            headers["x-rpc-client_type"] = "1"
+            headers["x-rpc-channel"] = "appstore"
+        case .starRail:
+            path = "/game_record/app/hkrpg/aapi/widget"
+            headers["DS"] = MihoyoCrypto.widgetDSToken(.data)
+            headers["Referer"] = "https://app.mihoyo.com"
+            headers["x-rpc-client_type"] = "2"
+            headers["x-rpc-channel"] = "appstore"
+            headers["x-rpc-app_version"] = "2.63.1"
+            headers["x-rpc-device_id"] = ""
+            headers["x-rpc-device_fp"] = ""
+            headers["User-Agent"] = "WidgetExtension/231 CFNetwork/1390 Darwin/22.0.0"
         case .zenlessZoneZero:
-            var headers = commonHeaders(session: session)
-            headers["DS"] = MihoyoCrypto.dsToken()
-            headers["x-rpc-page"] = "v1.0.14_#/zzz"
-            headers["x-rpc-platform"] = "2"
-            return try await requestAPIPayload(
-                method: "GET",
-                url: Self.recordBaseURL.appending(path: "/event/game_record_zzz/api/zzz/widget"),
-                headers: headers
-            )
+            path = "/event/game_record_zzz/api/zzz/widget"
+            headers["DS"] = MihoyoCrypto.widgetDSToken(.record)
+            headers["x-rpc-app_version"] = "2.40.1"
+            headers["x-rpc-page"] = "3.1.3_#/rpg"
+            headers["x-rpc-language"] = "zh-cn"
+            headers["User-Agent"] = "WidgetExtension/434 CFNetwork/1492.0.1 Darwin/23.3.0"
         }
+        return try await requestAPIPayload(method: "GET", url: Self.recordBaseURL.appending(path: path), headers: headers)
     }
 
-    private func loginSession(fromConfirmedData data: [String: Any]) async throws -> MihoyoLoginSession {
+    private func loginSession(fromConfirmedData data: [String: Any]) throws -> MihoyoLoginSession {
         let userInfo = data["user_info"] as? [String: Any] ?? [:]
         let accountID = MihoyoJSON.firstString(userInfo, keys: ["aid", "uid", "account_id"])
         let mid = MihoyoJSON.string(userInfo["mid"])
@@ -517,107 +406,24 @@ nonisolated struct MihoyoGameClient: MihoyoGameServicing {
         }
 
         let tokens = data["tokens"] as? [[String: Any]] ?? []
-        let stoken = tokens.compactMap { token -> String? in
+        let stoken = tokens.lazy.compactMap { token -> String? in
             let name = MihoyoJSON.string(token["name"])
-            let tokenValue = MihoyoJSON.string(token["token"])
-            if ["stoken_v2", "stoken"].contains(name), !tokenValue.isEmpty {
-                return tokenValue
+            let value = MihoyoJSON.string(token["token"])
+            guard ["stoken_v2", "stoken"].contains(name) || MihoyoJSON.int(token["token_type"]) == 1,
+                  value.hasPrefix("v2_"), value.count > 3 else {
+                return nil
             }
-
-            if MihoyoJSON.int(token["token_type"]) == 1, !tokenValue.isEmpty {
-                return tokenValue
-            }
-
-            return nil
-        }.first ?? ""
-        guard !stoken.isEmpty else {
-            throw MihoyoAPIError(retcode: nil, message: "扫码响应缺少 stoken")
+            return value
+        }.first
+        guard let stoken else {
+            throw MihoyoAPIError(retcode: nil, message: "扫码响应缺少有效的 SToken v2")
         }
-
-        let cookieToken = try await cookieTokenBySToken(stoken, accountID: accountID, mid: mid)
-        let ltoken = try? await ltokenBySToken(stoken, accountID: accountID, mid: mid)
-        let deviceID = MihoyoCrypto.randomDeviceID()
-        let deviceFP = (try? await generateDeviceFP(deviceID: deviceID)) ?? MihoyoCrypto.randomHex(13)
-
         return MihoyoLoginSession(
             accountID: accountID,
             stokenV2: stoken,
             mid: mid,
-            cookieToken: cookieToken,
-            ltoken: ltoken,
-            deviceID: deviceID,
-            deviceFP: deviceFP
+            deviceID: MihoyoCrypto.randomDeviceID()
         )
-    }
-
-    private func cookieTokenBySToken(_ stoken: String, accountID: String, mid: String) async throws -> String {
-        let headers = passportWebHeaders(stoken: stoken, accountID: accountID, mid: mid)
-        let payload = try await requestAPIPayload(
-            method: "GET",
-            url: Self.passportBaseURL.appending(path: "/account/auth/api/getCookieAccountInfoBySToken"),
-            queryItems: [
-                URLQueryItem(name: "stoken", value: stoken),
-                URLQueryItem(name: "uid", value: accountID),
-                URLQueryItem(name: "mid", value: mid),
-            ],
-            headers: headers
-        )
-        let data = try apiData(payload)
-        let cookieToken = MihoyoJSON.string(data["cookie_token"])
-        guard !cookieToken.isEmpty else {
-            throw MihoyoAPIError(retcode: nil, message: "响应缺少 cookie_token")
-        }
-
-        return cookieToken
-    }
-
-    private func ltokenBySToken(_ stoken: String, accountID: String, mid: String) async throws -> String {
-        let payload = try await requestAPIPayload(
-            method: "GET",
-            url: Self.passportBaseURL.appending(path: "/account/auth/api/getLTokenBySToken"),
-            headers: passportWebHeaders(stoken: stoken, accountID: accountID, mid: mid)
-        )
-        let data = try apiData(payload)
-        let ltoken = MihoyoJSON.string(data["ltoken"])
-        guard !ltoken.isEmpty else {
-            throw MihoyoAPIError(retcode: nil, message: "响应缺少 ltoken")
-        }
-
-        return ltoken
-    }
-
-    private func generateDeviceFP(deviceID: String) async throws -> String {
-        let seedID = MihoyoCrypto.randomHex(16)
-        let body: [String: Any] = [
-            "device_id": MihoyoCrypto.randomHex(16),
-            "seed_id": seedID,
-            "platform": "1",
-            "seed_time": "\(Int(Date().timeIntervalSince1970 * 1000))",
-            "ext_fields": """
-            {"proxyStatus":"0","accelerometer":"-0.159515x-0.830887x-0.682495","ramCapacity":"3746","IDFV":"\(deviceID.uppercased())","gyroscope":"-0.191951x-0.112927x0.632637","isJailBreak":"0","model":"iPhone12,5","ramRemain":"115","chargeStatus":"1","networkType":"WIFI","vendor":"--","osVersion":"17.0.2","batteryStatus":"50","screenSize":"414x896","cpuCores":"6","appMemory":"55","romCapacity":"488153","romRemain":"157348","cpuType":"CPU_TYPE_ARM64","magnetometer":"-84.426331x-89.708435x-37.117889"}
-            """,
-            "app_name": "bbs_cn",
-            "device_fp": MihoyoCrypto.randomHex(13),
-        ]
-        let headers: [String: String] = [
-            "x-rpc-app_version": Self.mysVersion,
-            "x-rpc-client_type": "5",
-            "User-Agent": mobileUserAgent(appVersion: Self.mysVersion),
-            "Referer": "https://webstatic.mihoyo.com/",
-            "Origin": "https://webstatic.mihoyo.com/",
-        ]
-        let payload = try await requestAPIPayload(method: "POST", url: Self.fpURL, headers: headers, jsonBody: body)
-        let data = try apiData(payload)
-        guard MihoyoJSON.int(data["code"]) == 200 else {
-            throw MihoyoAPIError(retcode: MihoyoJSON.int(data["code"]), message: MihoyoJSON.string(data["msg"]))
-        }
-
-        let deviceFP = MihoyoJSON.string(data["device_fp"])
-        guard !deviceFP.isEmpty else {
-            throw MihoyoAPIError(retcode: nil, message: "响应缺少 device_fp")
-        }
-
-        return deviceFP
     }
 
     private func qrLoginHeaders(deviceID: String) -> [String: String] {
@@ -627,75 +433,6 @@ nonisolated struct MihoyoGameClient: MihoyoGameServicing {
             "x-rpc-app_id": Self.passportAppID,
             "x-rpc-client_type": "3",
         ]
-    }
-
-    private func commonHeaders(
-        session: MihoyoLoginSession,
-        query: String = "",
-        page: String? = nil
-    ) -> [String: String] {
-        var headers: [String: String] = [
-            "x-rpc-app_version": Self.mysVersion,
-            "X-Requested-With": "com.mihoyo.hyperion",
-            "User-Agent": mobileUserAgent(appVersion: Self.mysVersion),
-            "x-rpc-client_type": "5",
-            "x-rpc-device_id": session.deviceID,
-            "x-rpc-device_fp": session.deviceFP,
-            "x-rpc-device_name": "OPPO PHK110",
-            "x-rpc-device_model": "PHK110",
-            "x-rpc-platform": "2",
-            "x-rpc-sys_version": "13",
-            "Referer": "https://webstatic.mihoyo.com/",
-            "Origin": "https://webstatic.mihoyo.com/",
-            "DS": MihoyoCrypto.dsToken(query: query),
-            "Cookie": session.cookieHeader,
-        ]
-
-        if let page {
-            headers["x-rpc-page"] = page
-        }
-
-        return headers
-    }
-
-    private func zzzHeaders(session: MihoyoLoginSession, query: String = "") -> [String: String] {
-        let appVersion = "2.40.1"
-        return [
-            "Cookie": session.cookieHeader,
-            "User-Agent": (
-                "Mozilla/5.0 (Linux; Android 12; Mi 10 Build/SKQ1.221119.001; wv) "
-                    + "AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/111.0.5563.116 "
-                    + "Mobile Safari/537.36 miHoYoBBS/\(appVersion)"
-            ),
-            "Referer": "https://webstatic.mihoyo.com/",
-            "Origin": "https://webstatic.mihoyo.com",
-            "x-rpc-app_version": appVersion,
-            "x-rpc-client_type": "5",
-            "x-rpc-device_id": session.deviceID,
-            "x-rpc-device_fp": session.deviceFP,
-            "DS": MihoyoCrypto.dsToken(query: query),
-        ]
-    }
-
-    private func passportWebHeaders(stoken: String, accountID: String, mid: String) -> [String: String] {
-        [
-            "x-rpc-app_version": Self.mysVersion,
-            "X-Requested-With": "com.mihoyo.hyperion",
-            "User-Agent": mobileUserAgent(appVersion: Self.mysVersion),
-            "x-rpc-client_type": "5",
-            "x-rpc-device_id": MihoyoCrypto.randomHex(32),
-            "Referer": "https://webstatic.mihoyo.com/",
-            "Origin": "https://webstatic.mihoyo.com/",
-            "Cookie": "stuid=\(accountID);stoken=\(stoken);mid=\(mid)",
-        ]
-    }
-
-    private func mobileUserAgent(appVersion: String) -> String {
-        (
-            "Mozilla/5.0 (Linux; Android 13; PHK110 Build/SKQ1.221119.001; wv) "
-                + "AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/126.0.6478.133 "
-                + "Mobile Safari/537.36 miHoYoBBS/\(appVersion)"
-        )
     }
 
     private func requestAPIPayload(
@@ -777,22 +514,25 @@ nonisolated struct MihoyoGameClient: MihoyoGameServicing {
 
 nonisolated enum MihoyoGameStatusMapper {
     static func dailyStatus(
-        for role: MihoyoBoundRole,
+        for game: MihoyoGame,
+        role: MihoyoBoundRole? = nil,
         data: [String: Any],
         source: MihoyoGameStatusSource
     ) -> MihoyoDailyStatus {
-        switch role.game {
+        switch game {
         case .genshin:
-            let finished = MihoyoJSON.int(data["finished_task_num"])
-            let total = MihoyoJSON.int(data["total_task_num"]) ?? 4
-            let claimed = data["is_extra_task_reward_received"] as? Bool
-            let dailyDone = claimed ?? finished.map { $0 == total }
+            let daily = (data["daily_task"] ?? data["daily"]) as? [String: Any] ?? [:]
+            let resin = data["resin"] as? [String: Any] ?? [:]
+            let finished = MihoyoJSON.int(data["finished_task_num"]) ?? MihoyoJSON.int(daily["finished_num"])
+            let total = MihoyoJSON.int(data["total_task_num"]) ?? MihoyoJSON.int(daily["total_num"])
+            let claimed = (data["is_extra_task_reward_received"] ?? daily["is_extra_task_reward_received"]) as? Bool
+            let dailyDone = claimed ?? finished.flatMap { finished in total.map { finished == $0 } }
             return MihoyoDailyStatus(
-                game: role.game,
+                game: game,
                 role: role,
                 staminaName: "树脂",
-                currentStamina: MihoyoJSON.int(data["current_resin"]),
-                maxStamina: MihoyoJSON.int(data["max_resin"]),
+                currentStamina: MihoyoJSON.int(data["current_resin"]) ?? MihoyoJSON.int(resin["current"]),
+                maxStamina: MihoyoJSON.int(data["max_resin"]) ?? MihoyoJSON.int(resin["max"]),
                 staminaRecoverSeconds: MihoyoJSON.int(data["resin_recovery_time"]),
                 dailyName: "每日委托",
                 dailyCurrent: finished,
@@ -801,14 +541,16 @@ nonisolated enum MihoyoGameStatusMapper {
                 source: source
             )
         case .starRail:
-            let current = MihoyoJSON.int(data["current_train_score"])
-            let maximum = MihoyoJSON.int(data["max_train_score"])
+            let training = data["daily_training"] as? [String: Any] ?? [:]
+            let stamina = data["stamina"] as? [String: Any] ?? [:]
+            let current = MihoyoJSON.int(data["current_train_score"]) ?? MihoyoJSON.int(training["current"])
+            let maximum = MihoyoJSON.int(data["max_train_score"]) ?? MihoyoJSON.int(training["max"])
             return MihoyoDailyStatus(
-                game: role.game,
+                game: game,
                 role: role,
                 staminaName: "开拓力",
-                currentStamina: MihoyoJSON.int(data["current_stamina"]),
-                maxStamina: MihoyoJSON.int(data["max_stamina"]),
+                currentStamina: MihoyoJSON.int(data["current_stamina"]) ?? MihoyoJSON.int(stamina["current"]),
+                maxStamina: MihoyoJSON.int(data["max_stamina"]) ?? MihoyoJSON.int(stamina["max"]),
                 staminaRecoverSeconds: MihoyoJSON.int(data["stamina_recover_time"]),
                 dailyName: "每日实训",
                 dailyCurrent: current,
@@ -823,7 +565,7 @@ nonisolated enum MihoyoGameStatusMapper {
             let dailyCurrent = MihoyoJSON.int(vitality["current"])
             let dailyMax = MihoyoJSON.int(vitality["max"])
             return MihoyoDailyStatus(
-                game: role.game,
+                game: game,
                 role: role,
                 staminaName: "电量",
                 currentStamina: MihoyoJSON.int(progress["current"]),
@@ -854,7 +596,7 @@ nonisolated private struct MihoyoAPIError: Error, Equatable, LocalizedError {
     }
 
     var isAuthFailure: Bool {
-        if let retcode, [-100, -101, 401, 10001, 10103].contains(retcode) {
+        if let retcode, [-100, -101, 401, 10103].contains(retcode) {
             return true
         }
 
@@ -863,10 +605,6 @@ nonisolated private struct MihoyoAPIError: Error, Equatable, LocalizedError {
             lowercasedMessage.contains($0.lowercased())
         }
     }
-}
-
-nonisolated private struct MihoyoRoleLookupError: Error, Equatable {
-    let game: MihoyoGame
 }
 
 nonisolated private enum MihoyoCrypto {
@@ -881,25 +619,30 @@ nonisolated private enum MihoyoCrypto {
         return String((0..<length).map { _ in alphabet.randomElement() ?? "0" })
     }
 
-    static func dsToken(query: String = "", body: [String: Any]? = nil) -> String {
-        let t = "\(Int(Date().timeIntervalSince1970))"
-        let r = "\(Int.random(in: 100_000...200_000))"
-        let b = jsonBody(body)
-        let sign = md5("salt=\(dsSalt)&t=\(t)&r=\(r)&b=\(b)&q=\(query)")
-        return "\(t),\(r),\(sign)"
+    enum WidgetSignature: Equatable {
+        case ios, data, record
+    }
+
+    static func widgetDSToken(_ profile: WidgetSignature) -> String {
+        let timestamp = Int(Date().timeIntervalSince1970)
+        let nonce: String
+        let input: String
+        switch profile {
+        case .ios:
+            let alphabet = Array("abcdefghijklmnopqrstuvwxyz0123456789")
+            nonce = String((0..<6).compactMap { _ in alphabet.randomElement() })
+            input = "salt=9ttJY72HxbjwWRNHJvn0n2AYue47nYsK&t=\(timestamp)&r=\(nonce)"
+        case .data, .record:
+            nonce = String(Int.random(in: 100_000...200_000))
+            let salt = profile == .data ? "t0qEgfub6cvueAPgR5m9aQWWVciEer7v" : dsSalt
+            input = "salt=\(salt)&t=\(timestamp)&r=\(nonce)&b=&q="
+        }
+        return "\(timestamp),\(nonce),\(md5(input))"
     }
 
     private static func md5(_ text: String) -> String {
         let digest = Insecure.MD5.hash(data: Data(text.utf8))
         return digest.map { String(format: "%02x", $0) }.joined()
-    }
-
-    private static func jsonBody(_ body: [String: Any]?) -> String {
-        guard let body, let data = try? JSONSerialization.data(withJSONObject: body) else {
-            return ""
-        }
-
-        return String(data: data, encoding: .utf8) ?? ""
     }
 }
 

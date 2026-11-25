@@ -20,7 +20,7 @@ extension MihoyoDailyStatus: Codable {
     enum CodingKeys: String, CodingKey { case game, role, staminaName, currentStamina, maxStamina, staminaRecoverSeconds, dailyName, dailyCurrent, dailyMax, dailyDone, source }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        game = try c.decode(MihoyoGame.self, forKey: .game); role = try c.decode(MihoyoBoundRole.self, forKey: .role)
+        game = try c.decode(MihoyoGame.self, forKey: .game); role = try c.decodeIfPresent(MihoyoBoundRole.self, forKey: .role)
         staminaName = try c.decode(String.self, forKey: .staminaName); currentStamina = try c.decodeIfPresent(Int.self, forKey: .currentStamina)
         maxStamina = try c.decodeIfPresent(Int.self, forKey: .maxStamina); staminaRecoverSeconds = try c.decodeIfPresent(Int.self, forKey: .staminaRecoverSeconds)
         dailyName = try c.decode(String.self, forKey: .dailyName); dailyCurrent = try c.decodeIfPresent(Int.self, forKey: .dailyCurrent)
@@ -29,7 +29,7 @@ extension MihoyoDailyStatus: Codable {
     }
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
-        try c.encode(game, forKey: .game); try c.encode(role, forKey: .role); try c.encode(staminaName, forKey: .staminaName)
+        try c.encode(game, forKey: .game); try c.encodeIfPresent(role, forKey: .role); try c.encode(staminaName, forKey: .staminaName)
         try c.encodeIfPresent(currentStamina, forKey: .currentStamina); try c.encodeIfPresent(maxStamina, forKey: .maxStamina)
         try c.encodeIfPresent(staminaRecoverSeconds, forKey: .staminaRecoverSeconds); try c.encode(dailyName, forKey: .dailyName)
         try c.encodeIfPresent(dailyCurrent, forKey: .dailyCurrent); try c.encodeIfPresent(dailyMax, forKey: .dailyMax)

@@ -7,31 +7,20 @@ nonisolated struct MihoyoLoginSession: Codable, Equatable, Sendable {
     let accountID: String
     let stokenV2: String
     let mid: String
-    let cookieToken: String
-    let ltoken: String?
     let deviceID: String
-    let deviceFP: String
 
-    var cookieHeader: String {
-        var segments = [
-            "account_id=\(accountID)",
+    var widgetCookieHeader: String {
+        [
             "stuid=\(accountID)",
-            "stoken_v2=\(stokenV2)",
             "stoken=\(stokenV2)",
             "mid=\(mid)",
-            "cookie_token=\(cookieToken)",
+            "account_id=\(accountID)",
+            "account_id_v2=\(accountID)",
+            "account_mid_v2=\(mid)",
             "ltuid=\(accountID)",
             "ltuid_v2=\(accountID)",
             "ltmid_v2=\(mid)",
-            "DEVICEFP=\(deviceFP)",
-        ]
-
-        if let ltoken, !ltoken.isEmpty {
-            segments.append("ltoken=\(ltoken)")
-            segments.append("ltoken_v2=\(ltoken)")
-        }
-
-        return segments.joined(separator: ";")
+        ].joined(separator: "; ")
     }
 }
 

@@ -4305,18 +4305,10 @@ struct UlanziDeckSwiftTests {
 
     @Test func productionAuthenticatedClientsMapHTTP401ToDomainAuthenticationFailures() async throws {
         let sub2APIURL = try #require(URL(string: "https://api.example.com/api/v1/channel-monitors/capacity-summary"))
-        let oldRolesURL = try Self.mihoyoRolesURL(
-            baseURL: "https://api-takumi.mihoyo.com",
-            path: "/binding/api/getUserGameRolesByCookie"
-        )
-        let passportRolesURL = try Self.mihoyoRolesURL(
-            baseURL: "https://passport-api.mihoyo.com",
-            path: "/binding/api/getUserGameRolesByCookieToken"
-        )
+        let widgetURL = try #require(URL(string: "https://api-takumi-record.mihoyo.com/game_record/genshin/aapi/widget/v2"))
         WebPageMetadataURLProtocol.setStubs([
             sub2APIURL: .init(statusCode: 401, mimeType: "application/json", data: Data()),
-            oldRolesURL: .init(statusCode: 401, mimeType: "application/json", data: Data()),
-            passportRolesURL: .init(statusCode: 401, mimeType: "application/json", data: Data()),
+            widgetURL: .init(statusCode: 401, mimeType: "application/json", data: Data()),
         ])
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [WebPageMetadataURLProtocol.self]
@@ -4343,18 +4335,10 @@ struct UlanziDeckSwiftTests {
 
     @Test func productionAuthenticatedClientsKeepHTTP403AsGenericNetworkFailure() async throws {
         let sub2APIURL = try #require(URL(string: "https://api.example.com/api/v1/channel-monitors/capacity-summary"))
-        let oldRolesURL = try Self.mihoyoRolesURL(
-            baseURL: "https://api-takumi.mihoyo.com",
-            path: "/binding/api/getUserGameRolesByCookie"
-        )
-        let passportRolesURL = try Self.mihoyoRolesURL(
-            baseURL: "https://passport-api.mihoyo.com",
-            path: "/binding/api/getUserGameRolesByCookieToken"
-        )
+        let widgetURL = try #require(URL(string: "https://api-takumi-record.mihoyo.com/game_record/genshin/aapi/widget/v2"))
         WebPageMetadataURLProtocol.setStubs([
             sub2APIURL: .init(statusCode: 403, mimeType: "application/json", data: Data()),
-            oldRolesURL: .init(statusCode: 403, mimeType: "application/json", data: Data()),
-            passportRolesURL: .init(statusCode: 403, mimeType: "application/json", data: Data()),
+            widgetURL: .init(statusCode: 403, mimeType: "application/json", data: Data()),
         ])
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [WebPageMetadataURLProtocol.self]
@@ -4371,6 +4355,69 @@ struct UlanziDeckSwiftTests {
 
         #expect(sub2APIResult == .networkError("服务器返回 HTTP 403"))
         #expect(mihoyoResult == .networkError("服务器返回 HTTP 403"))
+    }
+
+    @Test("扫码后跳过凭据兑换和角色查询，三个小组件直接返回完整数据")
+    func mihoyoScanUsesSTokenForAllGameWidgets() async throws {
+        let pollURL = try #require(URL(string: "https://passport-api.mihoyo.com/account/ma-cn-passport/app/queryQRLoginStatus"))
+        let cases: [(MihoyoGame, String, String, String, Int, Int)] = [
+            (.genshin, "/game_record/genshin/aapi/widget/v2", "1",
+             #"{"resin":{"current":62,"max":200},"daily_task":{"finished_num":0,"total_num":4}}"#, 62, 0),
+            (.starRail, "/game_record/app/hkrpg/aapi/widget", "2",
+             #"{"current_stamina":20,"max_stamina":300,"current_train_score":500,"max_train_score":500}"#, 20, 500),
+            (.zenlessZoneZero, "/event/game_record_zzz/api/zzz/widget", "5",
+             #"{"energy":{"progress":{"current":320,"max":240}},"vitality":{"current":300,"max":400}}"#, 320, 300),
+        ]
+        var stubs: [URL: WebPageMetadataURLProtocol.Stub] = [
+            pollURL: .init(statusCode: 200, mimeType: "application/json", data: Data(
+                #"{"retcode":0,"data":{"status":"Confirmed","user_info":{"aid":"100001","mid":"mid"},"tokens":[{"name":"stoken","token":"legacy-token"},{"token_type":1,"token":"v2_test-token"}]}}"#.utf8
+            )),
+        ]
+        let urls = try cases.map { try #require(URL(string: "https://api-takumi-record.mihoyo.com" + $0.1)) }
+        for (index, url) in urls.enumerated() {
+            let body = "{\"retcode\":0,\"data\":\(cases[index].3)}"
+            stubs[url] = .init(statusCode: 200, mimeType: "application/json", data: Data(body.utf8))
+        }
+        WebPageMetadataURLProtocol.setStubs(stubs)
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [WebPageMetadataURLProtocol.self]
+        let urlSession = URLSession(configuration: configuration)
+        let client = MihoyoGameClient(urlSession: urlSession)
+        let result = try await client.queryQRCodeLogin(.init(ticket: "ticket", url: "https://example.com/qr", deviceID: "qr-device"))
+        guard case let .confirmed(session) = result else {
+            Issue.record("扫码确认应直接建立 SToken 会话")
+            return
+        }
+        #expect(session.stokenV2 == "v2_test-token")
+        for (game, _, _, _, stamina, daily) in cases {
+            let result = await client.fetchDailyStatus(game: game, session: session)
+            guard case let .success(status) = result else {
+                Issue.record("小组件应返回完整游戏状态：\(game)")
+                continue
+            }
+            #expect(status.source == .widget)
+            #expect(status.role == nil)
+            #expect(status.currentStamina == stamina)
+            #expect(status.dailyCurrent == daily)
+            let snapshot = try JSONEncoder().encode(status)
+            #expect(try JSONDecoder().decode(MihoyoDailyStatus.self, from: snapshot) == status)
+        }
+        let requests = WebPageMetadataURLProtocol.receivedRequests
+        #expect(requests.count == 4)
+        #expect(requests.compactMap(\.url) == [pollURL] + urls)
+        for (request, spec) in zip(requests.dropFirst(), cases) {
+            #expect(request.httpMethod == "GET")
+            #expect(request.value(forHTTPHeaderField: "x-rpc-client_type") == spec.2)
+            let cookie = request.value(forHTTPHeaderField: "Cookie") ?? ""
+            #expect(cookie.contains("stoken=v2_test-token"))
+            #expect(cookie.contains("mid=mid"))
+            #expect(!cookie.contains("cookie_token"))
+            #expect(request.value(forHTTPHeaderField: "DS")?.split(separator: ",").count == 3)
+        }
+
+        let previous = Data(#"{"accountID":"100001","stokenV2":"v2_test-token","mid":"mid","deviceID":"device-id","cookieToken":"obsolete","ltoken":"obsolete","deviceFP":"obsolete"}"#.utf8)
+        let decoded = try JSONDecoder().decode(MihoyoLoginSession.self, from: previous)
+        #expect(decoded == Self.mihoyoSession())
     }
 
     @Test func mihoyoGameRefreshIntervalDefaultsClampsAndPersists() throws {
@@ -9293,7 +9340,8 @@ struct UlanziDeckSwiftTests {
     @Test func zzzStatusUsesVitalityAndDoesNotClampOverCapEnergy() {
         let role = Self.mihoyoRole(game: .zenlessZoneZero)
         let status = MihoyoGameStatusMapper.dailyStatus(
-            for: role,
+            for: .zenlessZoneZero,
+            role: role,
             data: [
                 "energy": [
                     "progress": [
@@ -12447,7 +12495,7 @@ struct UlanziDeckSwiftTests {
     private static func mihoyoRole(game: MihoyoGame, uid: String = "100000001") -> MihoyoBoundRole {
         MihoyoBoundRole(
             game: game,
-            gameBiz: game.roleGameBiz,
+            gameBiz: game.rawValue,
             gameUID: uid,
             region: "cn_gf01",
             nickname: game.shortDisplayName,
@@ -12491,22 +12539,12 @@ struct UlanziDeckSwiftTests {
         )
     }
 
-    private static func mihoyoRolesURL(baseURL: String, path: String) throws -> URL {
-        var components = try #require(URLComponents(string: baseURL))
-        components.path = path
-        components.queryItems = [URLQueryItem(name: "game_biz", value: "")]
-        return try #require(components.url)
-    }
-
     private static func mihoyoSession(accountID: String = "100001") -> MihoyoLoginSession {
         MihoyoLoginSession(
             accountID: accountID,
-            stokenV2: "stoken",
+            stokenV2: "v2_test-token",
             mid: "mid",
-            cookieToken: "cookie",
-            ltoken: "ltoken",
-            deviceID: "device-id",
-            deviceFP: "device-fp"
+            deviceID: "device-id"
         )
     }
 }

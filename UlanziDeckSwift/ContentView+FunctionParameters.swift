@@ -2239,7 +2239,7 @@ extension ContentView {
                 GridRow {
                     Text("角色")
                         .foregroundStyle(.secondary)
-                    Text(status.role.displayName)
+                    Text(status.role?.displayName ?? "小组件当前角色")
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
