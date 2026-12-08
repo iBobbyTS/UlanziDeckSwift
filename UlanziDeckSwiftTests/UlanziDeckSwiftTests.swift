@@ -7523,6 +7523,73 @@ struct UlanziDeckSwiftTests {
     }
 
     @MainActor
+    @Test("系统夜览按键独立跟随状态，并向 H200 更新灰底图标")
+    func nightShiftButtonTracksSystemWithoutBrightnessFollowing() async throws {
+        let layout = DeckGridLayout.h200Prototype
+        let key = try #require(layout.keys.first { $0.columnSpan == 1 })
+        var state = DeckGridInteractionState(layout: layout)
+        let assigned = state.assign(.nightShift, to: key.id)
+        #expect(assigned)
+        #expect(DeckKeyFunction.nightShift.pressRuntimeAction == .toggleNightShift)
+        #expect(ContentView.functionSections.first { $0.title == "系统" }?.functions == [.nightShift])
+        let reader = FakeNightShiftStateReader(state: NightShiftState(isEnabled: false, strength: 0.5))
+        let monitor = NightShiftMonitor(reader: reader, pollInterval: 3_600)
+        let syncer = FakeH200DeckSyncer()
+        let model = H200ConnectionModel(
+            discovery: FakeH200Discovery(results: [.connected(Self.protocolInterfaceIdentity())]),
+            syncer: syncer,
+            configurationStore: FakeDeckConfigurationStore(loadedState: state),
+            nightShiftMonitor: monitor
+        )
+
+        #expect(!model.followsBuiltInDisplayBrightness)
+        #expect(monitor.isMonitoring)
+        model.checkOnLaunch()
+        try await Self.waitUntil { model.syncSummary != nil }
+        let off = model.interactionState.display(for: key)
+        #expect(off.nightShiftButtonState == .off)
+
+        reader.state = NightShiftState(isEnabled: true, strength: 0.5)
+        monitor.refresh()
+        let on = model.interactionState.display(for: key)
+        #expect(on.nightShiftButtonState == .on)
+        #expect(on.renderIdentity != off.renderIdentity)
+        try await Self.waitUntil {
+            syncer.partialDisplays.last?.first(where: { $0.id == key.id })?.nightShiftButtonState == .on
+        }
+        #expect(syncer.colorTemperatures.isEmpty)
+
+        let renderer = H200ButtonIconRenderer()
+        let black = try #require(NSBitmapImageRep(data: renderer.pngData(for: off)))
+        let gray = try #require(NSBitmapImageRep(data: renderer.pngData(for: on, colorTemperatureKelvin: 2_500)))
+        let midX = black.pixelsWide / 2
+        let midY = black.pixelsHigh / 2
+        for bitmap in [black, gray] {
+            let corner = try #require(bitmap.colorAt(x: 0, y: 0))
+            let top = try #require(bitmap.colorAt(x: midX, y: 1))
+            let left = try #require(bitmap.colorAt(x: 1, y: midY))
+            #expect(corner.alphaComponent < 0.02)
+            #expect(top.alphaComponent > 0.98)
+            #expect(left.alphaComponent > 0.98)
+        }
+        let blackPixel = try #require(black.colorAt(x: midX, y: 1)?.usingColorSpace(.deviceRGB))
+        let grayPixel = try #require(gray.colorAt(x: midX, y: 1)?.usingColorSpace(.deviceRGB))
+        #expect(blackPixel.redComponent < 0.02)
+        #expect((0.2...0.5).contains(grayPixel.redComponent))
+        #expect(abs(grayPixel.redComponent - grayPixel.blueComponent) < 0.02)
+
+        let hasMatchingGlyph = stride(from: 0, to: black.pixelsHigh, by: 2).contains { y in
+            stride(from: 0, to: black.pixelsWide, by: 2).contains { x in
+                guard let white = black.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB),
+                      let dark = gray.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { return false }
+                return white.alphaComponent > 0.95 && min(white.redComponent, white.greenComponent, white.blueComponent) > 0.95
+                    && dark.alphaComponent > 0.95 && max(dark.redComponent, dark.greenComponent, dark.blueComponent) < 0.05
+            }
+        }
+        #expect(hasMatchingGlyph)
+    }
+
+    @MainActor
     @Test func followingBuiltInDisplayBrightnessPersistsAndUpdatesConnectedDeck() async throws {
         let reader = FakeBuiltInDisplayBrightnessReader(brightness: 0.35)
         let monitor = BuiltInDisplayBrightnessMonitor(reader: reader, pollInterval: 3_600)

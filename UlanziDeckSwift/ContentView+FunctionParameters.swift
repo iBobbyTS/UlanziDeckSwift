@@ -380,6 +380,13 @@ extension ContentView {
                 Spacer()
             }
 
+        case .nightShift:
+            HStack(alignment: .top, spacing: 28) {
+                functionParameterColumn(for: configuration)
+                NightlightAvailabilityView()
+                Spacer()
+            }
+
         case .shellCommand:
             HStack(alignment: .top, spacing: 28) {
                 functionParameterColumn(for: configuration)
@@ -950,11 +957,22 @@ extension ContentView {
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
 
-                Label(configuration.function.title, systemImage: configuration.function.systemImageName)
+                if configuration.function == .nightShift {
+                    Label {
+                        Text(configuration.function.title)
+                    } icon: {
+                        NightShiftFunctionIcon()
+                    }
                     .font(.callout.weight(.medium))
+                } else {
+                    Label(configuration.function.title, systemImage: configuration.function.systemImageName)
+                        .font(.callout.weight(.medium))
+                }
             }
 
-            buttonVisualControls(for: configuration)
+            if configuration.function != .nightShift {
+                buttonVisualControls(for: configuration)
+            }
         }
         .frame(width: 170, alignment: .leading)
     }
@@ -1348,6 +1366,38 @@ extension ContentView {
     }
 }
 
+private struct NightlightAvailabilityView: View {
+    @State private var executable: URL?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("命令")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+            Text("nightlight toggle")
+                .font(.callout.monospaced())
+            if let executable {
+                Label("nightlight 可用", systemImage: "checkmark.circle")
+                Text(executable.path)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+            } else {
+                Label("nightlight 不可用", systemImage: "exclamationmark.circle")
+                Text("未找到可执行文件。安装 nightlight 后可重新检查。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Button("重新检查", action: checkAvailability)
+        }
+        .onAppear(perform: checkAvailability)
+    }
+
+    private func checkAvailability() {
+        executable = NightlightCommand.executableURL()
+    }
+}
+
 extension ContentView {
     static let functionSections: [FunctionSection] = [
             FunctionSection(
@@ -1360,6 +1410,7 @@ extension ContentView {
                 systemImageName: "folder",
                 functions: [.openFolder, .openFile, .connectSMBServer]
             ),
+            FunctionSection(title: "系统", systemImageName: "gearshape", functions: [.nightShift]),
             FunctionSection(title: "终端", systemImageName: "terminal", functions: [.shellCommand]),
             FunctionSection(
                 title: "页面",

@@ -344,7 +344,8 @@ nonisolated struct H200ButtonIconRenderer: H200ButtonIconRendering {
 
         return try H200ButtonColorTemperatureFilter.pngData(
             from: rep,
-            colorTemperatureKelvin: colorTemperatureKelvin
+            // 夜览按键保留自身的黑、白和灰，不跟随按键色温变暖。
+            colorTemperatureKelvin: display.nightShiftButtonState == nil ? colorTemperatureKelvin : nil
         )
     }
 
@@ -376,6 +377,11 @@ nonisolated struct H200ButtonIconRenderer: H200ButtonIconRendering {
     }
 
     private func draw(display: DeckKeyDisplay, in rect: NSRect) {
+        if let state = display.nightShiftButtonState {
+            drawNightShiftButton(state, in: rect)
+            return
+        }
+
         drawBackground(for: display, in: rect)
 
         let inset = rect.height * 0.08
@@ -482,6 +488,31 @@ nonisolated struct H200ButtonIconRenderer: H200ButtonIconRendering {
             color: NSColor(calibratedWhite: 0.82, alpha: 1),
             rect: NSRect(x: cardRect.minX, y: cardRect.midY - rect.height * 0.26, width: cardRect.width, height: rect.height * 0.2)
         )
+    }
+
+    private func drawNightShiftButton(_ state: NightShiftButtonState, in rect: NSRect) {
+        guard let context = NSGraphicsContext.current?.cgContext else { return }
+        context.clear(rect)
+
+        let diameter = min(rect.width, rect.height)
+        let circle = NSRect(x: rect.midX - diameter / 2, y: rect.midY - diameter / 2, width: diameter, height: diameter)
+        let background: NSColor = state == .on ? NSColor(calibratedWhite: 0.33, alpha: 1) : .black
+        background.setFill()
+        NSBezierPath(ovalIn: circle).fill()
+
+        guard let icon = NSImage(named: NightShiftButtonState.iconAssetName) else { return }
+        let iconRect = circle.insetBy(dx: diameter * 0.16, dy: diameter * 0.16)
+        if state == .on {
+            // 用独立图层保留 SVG 的透明镂空，只把图案染黑。
+            context.beginTransparencyLayer(auxiliaryInfo: nil)
+            icon.draw(in: iconRect)
+            context.setBlendMode(.sourceIn)
+            context.setFillColor(NSColor.black.cgColor)
+            context.fill(iconRect)
+            context.endTransparencyLayer()
+        } else {
+            icon.draw(in: iconRect)
+        }
     }
 
     private func drawDailyReminderContent(_ display: DeckKeyDisplay, in rect: NSRect, buttonRect: NSRect) {

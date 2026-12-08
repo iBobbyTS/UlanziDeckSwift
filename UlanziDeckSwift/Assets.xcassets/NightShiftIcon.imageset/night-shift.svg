@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="23.383695 19.592464 54 54" fill="none" role="img" aria-label="Sun and crescent moon">
+  <title>Sun and crescent moon</title>
+  <!-- Eight rounded sun rays -->
+  <g>
+    <line x1="50.383695" y1="28.865633" x2="50.383695" y2="24.582997" stroke="white" stroke-width="4.714117" stroke-linecap="round" />
+    <line x1="62.881350" y1="34.094808" x2="65.940633" y2="31.035525" stroke="white" stroke-width="4.659319" stroke-linecap="round" />
+    <line x1="68.110525" y1="46.592464" x2="72.393161" y2="46.592464" stroke="white" stroke-width="4.714117" stroke-linecap="round" />
+    <line x1="62.881350" y1="59.090119" x2="65.940633" y2="62.149402" stroke="white" stroke-width="4.659319" stroke-linecap="round" />
+    <line x1="50.383695" y1="64.319294" x2="50.383695" y2="68.601930" stroke="white" stroke-width="4.714117" stroke-linecap="round" />
+    <line x1="37.886039" y1="59.090119" x2="34.826756" y2="62.149402" stroke="white" stroke-width="4.659319" stroke-linecap="round" />
+    <line x1="32.656864" y1="46.592464" x2="28.374228" y2="46.592464" stroke="white" stroke-width="4.714117" stroke-linecap="round" />
+    <line x1="37.886039" y1="34.094808" x2="34.826756" y2="31.035525" stroke="white" stroke-width="4.659319" stroke-linecap="round" />
+  </g>
+  <!-- White sun disc; crescent is transparent, not background-colored -->
+  <path fill="white" fill-rule="evenodd" d="M 61.778123 46.592464 A 11.394428 11.394428 0 1 0 38.989266 46.592464 A 11.394428 11.394428 0 1 0 61.778123 46.592464 Z M 48.681320 39.934095 A 6.923217 6.923217 0 1 0 57.136123 48.221247 A 6.036146 6.036146 0 0 1 48.681320 39.934095 Z" />
+</svg>

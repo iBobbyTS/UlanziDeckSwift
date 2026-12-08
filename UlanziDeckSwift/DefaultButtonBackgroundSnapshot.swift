@@ -45,7 +45,7 @@ nonisolated enum DefaultButtonBackgroundSnapshot {
             return "ZcodeUsageBackground"
         case .genshinStatus, .starRailStatus, .zenlessZoneStatus:
             return function.game?.buttonBackgroundAssetName
-        case .none, .tally, .dailyReminder, .openFile, .openWebPage, .brightness, .sub2API, .sub2APIBalance, .sub2APIDailyCost, .newAPIModelAvailability, .newAPIBalance, .antigravityUsage, .pageFolder, .pageBack, .previousPage, .nextPage, .shellCommand:
+        case .none, .tally, .dailyReminder, .openFile, .openWebPage, .brightness, .sub2API, .sub2APIBalance, .sub2APIDailyCost, .newAPIModelAvailability, .newAPIBalance, .antigravityUsage, .pageFolder, .pageBack, .previousPage, .nextPage, .shellCommand, .nightShift:
             return nil
         }
     }
@@ -64,7 +64,7 @@ nonisolated enum DefaultButtonBackgroundSnapshot {
             return "chevron.right"
         case .antigravityUsage:
             return "sparkles"
-        case .none, .tally, .dailyReminder, .openFolder, .openFile, .connectSMBServer, .brightness, .sub2API, .sub2APIBalance, .sub2APIDailyCost, .newAPIModelAvailability, .newAPIBalance, .codexUsage, .zcodeUsage, .genshinStatus, .starRailStatus, .zenlessZoneStatus, .shellCommand:
+        case .none, .tally, .dailyReminder, .openFolder, .openFile, .connectSMBServer, .brightness, .sub2API, .sub2APIBalance, .sub2APIDailyCost, .newAPIModelAvailability, .newAPIBalance, .codexUsage, .zcodeUsage, .genshinStatus, .starRailStatus, .zenlessZoneStatus, .shellCommand, .nightShift:
             return nil
         }
     }
@@ -176,7 +176,7 @@ extension DeckKeyConfiguration {
             visual.replaceBackground(with: defaultVisual)
         case .previousPage, .nextPage:
             visual.replaceBackground(with: defaultVisual)
-        case .none, .tally, .dailyReminder, .openFile, .brightness, .sub2API, .sub2APIBalance, .sub2APIDailyCost, .newAPIModelAvailability, .newAPIBalance, .shellCommand:
+        case .none, .tally, .dailyReminder, .openFile, .brightness, .sub2API, .sub2APIBalance, .sub2APIDailyCost, .newAPIModelAvailability, .newAPIBalance, .shellCommand, .nightShift:
             break
         }
 
@@ -201,7 +201,7 @@ extension DeckKeyConfiguration {
             visual.clearBackground()
         case .previousPage, .nextPage:
             visual.clearBackground()
-        case .none, .tally, .dailyReminder, .openFile, .brightness, .sub2API, .sub2APIBalance, .sub2APIDailyCost, .newAPIModelAvailability, .newAPIBalance, .shellCommand:
+        case .none, .tally, .dailyReminder, .openFile, .brightness, .sub2API, .sub2APIBalance, .sub2APIDailyCost, .newAPIModelAvailability, .newAPIBalance, .shellCommand, .nightShift:
             break
         }
 

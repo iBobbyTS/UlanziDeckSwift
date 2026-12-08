@@ -591,6 +591,18 @@ private struct FunctionSectionCard: View {
     }
 }
 
+struct NightShiftFunctionIcon: View {
+    var body: some View {
+        Image(NightShiftButtonState.iconAssetName)
+            .resizable()
+            .scaledToFit()
+            .padding(3)
+            .frame(width: 20, height: 20)
+            .background(.black, in: Circle())
+            .accessibilityHidden(true)
+    }
+}
+
 private struct FunctionRow: View {
     let function: DeckKeyFunction
     let isSelected: Bool
@@ -602,9 +614,13 @@ private struct FunctionRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 10) {
-                Image(systemName: function.systemImageName)
-                    .font(.system(size: 16, weight: .semibold))
-                    .frame(width: 20)
+                if function == .nightShift {
+                    NightShiftFunctionIcon()
+                } else {
+                    Image(systemName: function.systemImageName)
+                        .font(.system(size: 16, weight: .semibold))
+                        .frame(width: 20)
+                }
 
                 Text(function.title)
                     .font(.callout.weight(.medium))

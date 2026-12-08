@@ -46,6 +46,7 @@ nonisolated enum DeckKeyFunction: String, Codable, Equatable, CaseIterable {
     case openWebPage
     case connectSMBServer
     case brightness
+    case nightShift
     case sub2API
     case sub2APIBalance
     case sub2APIDailyCost
@@ -70,6 +71,7 @@ nonisolated enum DeckKeyFunction: String, Codable, Equatable, CaseIterable {
         .openFile,
         .openWebPage,
         .connectSMBServer,
+        .nightShift,
         .sub2API,
         .sub2APIBalance,
         .sub2APIDailyCost,
@@ -105,6 +107,8 @@ nonisolated enum DeckKeyFunction: String, Codable, Equatable, CaseIterable {
             return "连接 SMB"
         case .brightness:
             return "亮度调节"
+        case .nightShift:
+            return "夜览"
         case .sub2API:
             return "Sub2API 号池查询"
         case .sub2APIBalance:
@@ -158,6 +162,8 @@ nonisolated enum DeckKeyFunction: String, Codable, Equatable, CaseIterable {
             return "network"
         case .brightness:
             return "sun.max"
+        case .nightShift:
+            return "moon"
         case .sub2API, .sub2APIBalance, .sub2APIDailyCost, .newAPIModelAvailability, .newAPIBalance:
             return "globe"
         case .codexUsage, .zcodeUsage, .antigravityUsage:
@@ -189,7 +195,7 @@ nonisolated enum DeckKeyFunction: String, Codable, Equatable, CaseIterable {
             return .starRail
         case .zenlessZoneStatus:
             return .zenlessZoneZero
-        case .none, .tally, .dailyReminder, .openFolder, .openFile, .openWebPage, .connectSMBServer, .brightness, .sub2API, .sub2APIBalance, .sub2APIDailyCost, .newAPIModelAvailability, .newAPIBalance, .codexUsage, .zcodeUsage, .antigravityUsage, .pageFolder, .pageBack, .previousPage, .nextPage, .shellCommand:
+        case .none, .tally, .dailyReminder, .openFolder, .openFile, .openWebPage, .connectSMBServer, .brightness, .sub2API, .sub2APIBalance, .sub2APIDailyCost, .newAPIModelAvailability, .newAPIBalance, .codexUsage, .zcodeUsage, .antigravityUsage, .pageFolder, .pageBack, .previousPage, .nextPage, .shellCommand, .nightShift:
             return nil
         }
     }
@@ -215,6 +221,7 @@ nonisolated enum DeckKeyPressRuntimeAction: Equatable {
     case previousRootPage
     case nextRootPage
     case shellCommand
+    case toggleNightShift
 }
 
 nonisolated enum DeckKeyScheduledRuntime: Equatable {
@@ -287,6 +294,8 @@ extension DeckKeyFunction {
             return .nextRootPage
         case .shellCommand:
             return .shellCommand
+        case .nightShift:
+            return .toggleNightShift
         case .brightness, .none:
             return .none
         }
@@ -308,7 +317,7 @@ extension DeckKeyFunction {
             return .codexUsage
         case .genshinStatus, .starRailStatus, .zenlessZoneStatus:
             return .mihoyoGame
-        case .tally, .dailyReminder, .openFolder, .openFile, .openWebPage, .connectSMBServer, .brightness, .none, .pageFolder, .pageBack, .previousPage, .nextPage, .shellCommand:
+        case .tally, .dailyReminder, .openFolder, .openFile, .openWebPage, .connectSMBServer, .brightness, .none, .pageFolder, .pageBack, .previousPage, .nextPage, .shellCommand, .nightShift:
             return nil
         }
     }
@@ -2643,7 +2652,7 @@ nonisolated struct DeckKeyConfiguration: Codable, Equatable {
             return nil
         case .previousPage, .nextPage:
             return visual.backgroundPNGData
-        case .shellCommand:
+        case .shellCommand, .nightShift:
             return nil
         }
     }
@@ -2670,7 +2679,7 @@ nonisolated struct DeckKeyConfiguration: Codable, Equatable {
             return nil
         case .previousPage, .nextPage:
             return visual.blurredBackgroundPNGData
-        case .shellCommand:
+        case .shellCommand, .nightShift:
             return nil
         }
     }
@@ -2715,7 +2724,7 @@ nonisolated struct DeckKeyConfiguration: Codable, Equatable {
             return DeckKeyPageFolderConfiguration.defaultDisplayName
         case .pageBack:
             return ""
-        case .previousPage, .nextPage:
+        case .previousPage, .nextPage, .nightShift:
             return function.title
         case .shellCommand:
             return shellCommand.command.isEmpty ? "Shell 命令" : shellCommand.command
@@ -2760,7 +2769,7 @@ nonisolated struct DeckKeyConfiguration: Codable, Equatable {
             return DeckKeyPageFolderConfiguration.migratingLegacyDefaultName(in: pageFolder.visual)
         case .pageBack:
             return DeckKeyVisualConfiguration(dimsBackground: false)
-        case .none, .tally, .dailyReminder, .brightness, .sub2API, .sub2APIBalance, .sub2APIDailyCost, .newAPIModelAvailability, .newAPIBalance, .codexUsage, .zcodeUsage, .antigravityUsage, .genshinStatus, .starRailStatus, .zenlessZoneStatus, .previousPage, .nextPage, .shellCommand:
+        case .none, .tally, .dailyReminder, .brightness, .sub2API, .sub2APIBalance, .sub2APIDailyCost, .newAPIModelAvailability, .newAPIBalance, .codexUsage, .zcodeUsage, .antigravityUsage, .genshinStatus, .starRailStatus, .zenlessZoneStatus, .previousPage, .nextPage, .shellCommand, .nightShift:
             return DeckKeyVisualConfiguration()
         }
     }

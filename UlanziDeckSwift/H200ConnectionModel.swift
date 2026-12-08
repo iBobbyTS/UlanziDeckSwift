@@ -116,6 +116,7 @@ final class H200ConnectionModel: ObservableObject {
     private let pageFolderAutoReturnTimer: PageFolderAutoReturnTimer
     private let builtInDisplayBrightnessMonitor: BuiltInDisplayBrightnessMonitor
     private let nightShiftMonitor: NightShiftMonitor
+    private var isTogglingNightShift = false
     private var colorTemperatureKelvin: Double?
     private var hasPersistedBrightnessPercent: Bool
     private var mihoyoSession: MihoyoLoginSession?
@@ -294,8 +295,8 @@ final class H200ConnectionModel: ObservableObject {
         }
         if followsBuiltInDisplayBrightness {
             self.builtInDisplayBrightnessMonitor.start()
-            self.nightShiftMonitor.start()
         }
+        updateNightShiftMonitoring()
         self.syncer.setInputHandler { [weak self] event in
             Task { @MainActor [weak self] in
                 self?.handleInputEvent(event)
@@ -724,6 +725,8 @@ final class H200ConnectionModel: ObservableObject {
             goToPreviousRootPage()
         case .nextRootPage:
             goToNextRootPage()
+        case .toggleNightShift:
+            toggleNightShift()
         case .shellCommand:
             if let configuration = interactionState.configuration(for: keyID)?.shellCommand {
                 ShellCommandExecutor.shared.execute(shell: configuration.normalizedShell, command: configuration.normalizedCommand)
@@ -1645,12 +1648,14 @@ final class H200ConnectionModel: ObservableObject {
         configurationStore.saveFollowsBuiltInDisplayBrightness(follows)
         if follows {
             builtInDisplayBrightnessMonitor.start()
-            nightShiftMonitor.start()
+            if let state = nightShiftMonitor.lastState {
+                updateColorTemperature(kelvin: NightShiftColorTemperatureMapping.kelvin(for: state))
+            }
         } else {
             builtInDisplayBrightnessMonitor.stop()
-            nightShiftMonitor.stop()
             updateColorTemperature(kelvin: nil)
         }
+        updateNightShiftMonitoring()
     }
 
     func setBrightnessPercent(_ percent: Int, forceSend: Bool = false) {
@@ -1692,14 +1697,60 @@ final class H200ConnectionModel: ObservableObject {
         )
     }
 
+    private func updateNightShiftMonitoring() {
+        let shouldMonitor = followsBuiltInDisplayBrightness || interactionState.hasNightShiftButton
+        guard shouldMonitor != nightShiftMonitor.isMonitoring else { return }
+
+        if shouldMonitor {
+            nightShiftMonitor.start()
+        } else {
+            nightShiftMonitor.stop()
+            interactionState.isNightShiftEnabled = nil
+        }
+    }
+
     private func nightShiftStateChanged(to state: NightShiftState) {
-        guard followsBuiltInDisplayBrightness else {
+        let didChange = interactionState.isNightShiftEnabled != state.isEnabled
+        if didChange {
+            interactionState.isNightShiftEnabled = state.isEnabled
+        }
+
+        let kelvin = followsBuiltInDisplayBrightness ? NightShiftColorTemperatureMapping.kelvin(for: state) : nil
+        if kelvin != colorTemperatureKelvin {
+            updateColorTemperature(kelvin: kelvin)
+        } else if didChange {
+            let keyIDs = interactionState.configurations.compactMap { keyID, configuration in
+                configuration.function == .nightShift && configuration.displayMode == .function ? keyID : nil
+            }
+            if !keyIDs.isEmpty {
+                syncKeyDisplays(keyIDs: Set(keyIDs))
+            }
+        }
+    }
+
+    private func toggleNightShift() {
+        guard !isTogglingNightShift else { return }
+        guard let executable = NightlightCommand.executableURL() else {
+            alert = H200ConnectionAlert(title: "无法切换夜览", message: "找不到可执行的 nightlight 命令。请安装 nightlight 后重试。")
             return
         }
 
-        updateColorTemperature(
-            kelvin: NightShiftColorTemperatureMapping.kelvin(for: state)
-        )
+        isTogglingNightShift = true
+        do {
+            try NightlightCommand.toggle(at: executable) { [weak self] status in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.isTogglingNightShift = false
+                    self.nightShiftMonitor.refresh()
+                    if status != 0 {
+                        self.alert = H200ConnectionAlert(title: "无法切换夜览", message: "nightlight toggle 执行失败（退出码：\(status)）。")
+                    }
+                }
+            }
+        } catch {
+            isTogglingNightShift = false
+            alert = H200ConnectionAlert(title: "无法切换夜览", message: "无法启动 nightlight：\(error.localizedDescription)")
+        }
     }
 
     private func updateColorTemperature(kelvin: Double?) {
@@ -4634,7 +4685,8 @@ final class H200ConnectionModel: ObservableObject {
 
     @discardableResult
     private func persistCurrentConfiguration() -> DeckConfigurationSaveResult {
-        configurationStore.saveInteractionState(interactionState, for: layout)
+        updateNightShiftMonitoring()
+        return configurationStore.saveInteractionState(interactionState, for: layout)
     }
 
     private func syncCurrentDisplays() {

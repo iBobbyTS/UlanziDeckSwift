@@ -52,6 +52,28 @@ nonisolated struct DeckGridLayout: Equatable {
     }
 }
 
+nonisolated enum NightShiftButtonState: Equatable {
+    case unknown, off, on
+
+    static let iconAssetName = "NightShiftIcon"
+
+    init(isEnabled: Bool?) {
+        switch isEnabled {
+        case true?: self = .on
+        case false?: self = .off
+        case nil: self = .unknown
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .unknown: "状态未知"
+        case .off: "已关闭"
+        case .on: "已开启"
+        }
+    }
+}
+
 nonisolated struct DeckKeyDisplay: Equatable, Identifiable {
     let id: Int
     let row: Int
@@ -71,6 +93,7 @@ nonisolated struct DeckKeyDisplay: Equatable, Identifiable {
     let smbServerButtonContent: SMBServerButtonContent?
     let pageFolderButtonContent: PageFolderButtonContent?
     let pageBackButtonContent: PageBackButtonContent?
+    let nightShiftButtonState: NightShiftButtonState?
     let buttonVisualContent: ButtonVisualContent
     let isSelected: Bool
     let isPressed: Bool
@@ -82,7 +105,8 @@ nonisolated struct DeckKeyDisplay: Equatable, Identifiable {
         key: DeckGridLayout.Key,
         configuration: DeckKeyConfiguration,
         isSelected: Bool,
-        isPressed: Bool
+        isPressed: Bool,
+        isNightShiftEnabled: Bool? = nil
     ) {
         id = key.id
         row = key.row
@@ -90,6 +114,9 @@ nonisolated struct DeckKeyDisplay: Equatable, Identifiable {
         columnSpan = key.columnSpan
         displayMode = key.columnSpan > 1 ? configuration.displayMode : .function
         isDailyReminder = configuration.function == .dailyReminder
+        let nightShiftState: NightShiftButtonState? = displayMode == .function && configuration.function == .nightShift
+            ? NightShiftButtonState(isEnabled: isNightShiftEnabled) : nil
+        nightShiftButtonState = nightShiftState
         let configuredMihoyoGame = configuration.function.game
         var mihoyoGameButtonContent: MihoyoGameButtonContent?
         var codexUsageButtonContent: CodexUsageButtonContent?
@@ -213,6 +240,9 @@ nonisolated struct DeckKeyDisplay: Equatable, Identifiable {
             case .shellCommand:
                 title = configuration.visual.displayName(fallback: "Shell")
                 subtitle = configuration.shellCommand.normalizedCommand
+            case .nightShift:
+                title = configuration.function.title
+                subtitle = nightShiftState?.title ?? ""
             case .brightness:
                 title = configuration.visual.displayName(fallback: "")
                 subtitle = ""
@@ -409,6 +439,7 @@ nonisolated struct DeckKeyDisplay: Equatable, Identifiable {
             smbServerButtonContent: smbServerButtonContent,
             pageFolderButtonContent: pageFolderButtonContent,
             pageBackButtonContent: pageBackButtonContent,
+            nightShiftButtonState: nightShiftButtonState,
             buttonVisualContent: buttonVisualContent,
             devicePixelSize: devicePixelSize
         )
@@ -434,6 +465,7 @@ nonisolated struct DeckKeyRenderIdentity: Equatable {
     let smbServerButtonContent: SMBServerButtonContent?
     let pageFolderButtonContent: PageFolderButtonContent?
     let pageBackButtonContent: PageBackButtonContent?
+    let nightShiftButtonState: NightShiftButtonState?
     let buttonVisualContent: ButtonVisualContent
     let devicePixelSize: H200DeviceTarget.PixelSize
 }
@@ -713,6 +745,7 @@ nonisolated struct DeckGridInteractionState: Equatable {
     private(set) var rootPageIDs: [String]
     private var pages: [String: DeckGridPage]
     private(set) var pressedKeyIDs: Set<Int>
+    var isNightShiftEnabled: Bool?
     private let layout: DeckGridLayout
     private let validKeyIDs: Set<Int>
     private let wideKeyIDs: Set<Int>
@@ -726,6 +759,12 @@ nonisolated struct DeckGridInteractionState: Equatable {
                 pages[currentPageID] = DeckGridPage(id: currentPageID, parentID: nil, configurations: [:])
             }
             pages[currentPageID]?.configurations = newValue
+        }
+    }
+
+    var hasNightShiftButton: Bool {
+        pages.values.contains { page in
+            page.configurations.values.contains { $0.function == .nightShift }
         }
     }
 
@@ -3108,7 +3147,8 @@ nonisolated struct DeckGridInteractionState: Equatable {
             key: key,
             configuration: configurations[key.id, default: .tallyDefault],
             isSelected: selectedKeyID == key.id,
-            isPressed: isPressed(keyID: key.id)
+            isPressed: isPressed(keyID: key.id),
+            isNightShiftEnabled: isNightShiftEnabled
         )
     }
 

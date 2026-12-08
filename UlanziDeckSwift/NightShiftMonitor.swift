@@ -153,7 +153,7 @@ final class NightShiftMonitor {
     private let reader: NightShiftStateReading
     private let pollInterval: TimeInterval
     private var timer: Timer?
-    private var lastState: NightShiftState?
+    private(set) var lastState: NightShiftState?
 
     convenience init(pollInterval: TimeInterval = 0.5) {
         self.init(
